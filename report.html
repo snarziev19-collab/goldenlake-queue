@@ -125,10 +125,12 @@ select{padding:8px 14px;border-radius:8px;border:1px solid #334155;background:#0
       </div>
 
       <div class="card">
-        <h3>Менеджеры (столы 1–10)</h3>
+        <h3 id="mgr-title">Менеджеры</h3>
         <div class="grid" id="mgr-grid"></div>
         <div class="actions">
           <button class="btn-p" onclick="saveMgr()">💾 Сохранить менеджеров</button>
+        <button class="btn-p" onclick="addDesk()" style="background:#16a34a">➕ Добавить стол</button>
+        <button class="btn-p" onclick="removeDesk()" style="background:#dc2626">➖ Убрать последний стол</button>
         </div>
       </div>
 
@@ -155,7 +157,7 @@ select{padding:8px 14px;border-radius:8px;border:1px solid #334155;background:#0
 <script>
 const PASS = 'taqdimot08/05';
 const MGR_NAMES_DEF = ['Samir Narziyev','Shaxnoza Nabiyeva','Gulirana Sulaymanova','Burxoniddin Fatiddinov','Aziz Maxmudov','Javohir Shakirov','Ibrohim Maxmudov','Gulirux Turopova','Shaxlo Umarova','Fotima Nabiyeva'];
-const MGR_DESKS = ['Стол 1','Стол 2','Стол 3','Стол 4','Стол 5','Стол 6','Стол 7','Стол 8','Стол 9','Стол 10'];
+const MGR_DESKS = new Proxy([], { get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k)) ? 'Стол ' + (+k + 1) : t[k] });
 const CON_NAMES_DEF = ['Viktoria','Samira','Rayxona','Gulmira','Aziz'];
 const CON_DESKS = ['Стол Д1','Стол Д2','Стол Д3','Стол Д4','Стол Д5'];
 
@@ -303,12 +305,37 @@ async function loadSettings() {
 }
 
 function renderAdminGrids() {
+  const mt = document.getElementById('mgr-title'); if(mt) mt.textContent = 'Менеджеры (столов: ' + settings.mgrNames.length + ')';
   document.getElementById('mgr-grid').innerHTML = settings.mgrNames.map((name,i)=>
     `<div class="field"><label>Стол ${i+1}</label><input type="text" id="mgr-${i}" value="${name}"></div>`
   ).join('');
   document.getElementById('con-grid').innerHTML = settings.conNames.map((name,i)=>
     `<div class="field"><label>Стол Д${i+1}</label><input type="text" id="con-${i}" value="${name}"></div>`
   ).join('');
+}
+
+
+function readMgrInputs() {
+  settings.mgrNames = settings.mgrNames.map((n,i) => {
+    const el = document.getElementById('mgr-'+i);
+    return (el && el.value.trim()) || n;
+  });
+}
+async function addDesk() {
+  readMgrInputs();
+  if(settings.mgrNames.length >= 30) { showToast('Максимум 30 столов'); return; }
+  settings.mgrNames.push('Менеджер ' + (settings.mgrNames.length + 1));
+  renderAdminGrids();
+  await saveSettings();
+}
+async function removeDesk() {
+  readMgrInputs();
+  if(settings.mgrNames.length <= 1) { showToast('Должен остаться хотя бы один стол'); return; }
+  const n = settings.mgrNames.length;
+  if(!confirm('Убрать Стол ' + n + ' (' + settings.mgrNames[n-1] + ')? Убедитесь, что за ним сейчас нет клиента.')) return;
+  settings.mgrNames.pop();
+  renderAdminGrids();
+  await saveSettings();
 }
 
 async function saveMgr() {
@@ -323,9 +350,15 @@ async function saveCon() {
 
 async function saveSettings() {
   try {
-    await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
+    const r = await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
+    if(!r.ok) { const j = await r.json().catch(()=>({})); throw new Error(j.error || 'ошибка сервера'); }
     showToast('✓ Сохранено!');
-  } catch(e) { showToast('Ошибка: '+e.message); }
+    return true;
+  } catch(e) {
+    showToast('Ошибка: '+e.message);
+    await loadSettings(); renderAdminGrids();
+    return false;
+  }
 }
 
 async function resetQueue() {

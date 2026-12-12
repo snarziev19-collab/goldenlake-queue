@@ -21,6 +21,16 @@ app.use(express.json());
 app.get('/api/settings', (req, res) => res.json(settings));
 
 app.post('/api/settings', (req, res) => {
+  const nm = req.body && req.body.mgrNames;
+  if (nm !== undefined) {
+    if (!Array.isArray(nm) || nm.length < 1 || nm.length > 30 || nm.some(x => typeof x !== 'string')) {
+      return res.status(400).json({ error: 'bad mgrNames' });
+    }
+    const busy = Object.keys((state && state.mgrServing) || {}).filter(k => +k >= nm.length);
+    if (busy.length) {
+      return res.status(409).json({ error: 'Стол занят клиентом: ' + busy.map(k => 'Стол ' + (+k + 1)).join(', ') });
+    }
+  }
   settings = { ...settings, ...req.body };
   try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch(e) {}
   broadcast({ type: 'settings', settings });

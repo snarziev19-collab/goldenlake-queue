@@ -373,7 +373,7 @@ function connect() {
     fetch('/api/settings').then(r=>r.json()).then(s=>{
       if(s.mgrNames) MGR_NAMES = s.mgrNames;
       if(s.conNames) CON_NAMES = s.conNames;
-      render();
+      syncDesks(); render();
     }).catch(()=>{});
     // отправляем то, что не успело уйти, пока не было связи
     const q = pendingMsgs; pendingMsgs = [];
@@ -390,7 +390,7 @@ function connect() {
     const data = JSON.parse(e.data);
     if (data.type === 'state') { state = data.state; render(); }
     if (data.type === 'settings') {
-      if(data.settings && data.settings.mgrNames) { MGR_NAMES = data.settings.mgrNames; }
+      if(data.settings && data.settings.mgrNames) { MGR_NAMES = data.settings.mgrNames; syncDesks(); }
       if(data.settings && data.settings.conNames) { CON_NAMES = data.settings.conNames; }
       render();
     }
@@ -549,7 +549,7 @@ function initMgrLock() {
   sel.innerHTML = '<option value="">-- Выберите / Tanlang --</option>' +
     MGR_NAMES.map((name,i) => '<option value="'+i+'">'+MGR_DESKS[i]+' — '+name+'</option>').join('');
   const saved = localStorage.getItem('mgr-desk');
-  if(saved !== null) { applyMgrDesk(parseInt(saved)); }
+  if(saved !== null && parseInt(saved) < MGR_NAMES.length) { applyMgrDesk(parseInt(saved)); }
   else { overlay.style.display = 'flex'; }
 }
 
@@ -647,7 +647,17 @@ const BG_SLIDES=Array.from(document.querySelectorAll('._bg')).map(e=>e.src);
 
 
 let MGR_NAMES = ['Samir Narziyev','Shaxnoza Nabiyeva','Gulirana Sulaymanova','Burxoniddin Fatiddinov','Aziz Maxmudov','Javohir Shakirov','Ibrohim Maxmudov','Gulirux Turopova','Shaxlo Umarova','Fotima Nabiyeva'];
-const MGR_DESKS = ['Стол 1', 'Стол 2', 'Стол 3', 'Стол 4', 'Стол 5', 'Стол 6', 'Стол 7', 'Стол 8', 'Стол 9', 'Стол 10'];
+let MGR_DESKS = [];
+function syncDesks() {
+  MGR_DESKS = MGR_NAMES.map((_,i) => 'Стол ' + (i+1));
+  const sel = document.getElementById('mgr-sel');
+  if(sel) {
+    const cur = parseInt(sel.value) || 0;
+    sel.innerHTML = MGR_NAMES.map((n,i) => '<option value="'+i+'">'+MGR_DESKS[i]+' — '+n+'</option>').join('');
+    sel.value = String(cur < MGR_NAMES.length ? cur : 0);
+  }
+}
+syncDesks();
 let CON_NAMES = ['Viktoria','Samira','Rayxona','Gulmira','Aziz'];
 const CON_DESKS = ['Стол Д1', 'Стол Д2', 'Стол Д3', 'Стол Д4', 'Стол Д5'];
 
