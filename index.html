@@ -358,22 +358,35 @@ let state = {
   conQueue:[], mgrHistory:[], conHistory:[], lastMgr:null, lastCon:null
 };
 
+let lastMsgTs = Date.now();
+let reconnectTimer = null;
+let pendingMsgs = [];
+
 function connect() {
+  clearTimeout(reconnectTimer);
+  try { if(ws) { ws.onclose = null; ws.onmessage = null; ws.close(); } } catch(e) {}
   ws = new WebSocket(WS_URL);
   ws.onopen = () => { 
     console.log('Connected'); 
+    lastMsgTs = Date.now();
     document.getElementById('ws-status').textContent = '';
     fetch('/api/settings').then(r=>r.json()).then(s=>{
       if(s.mgrNames) MGR_NAMES = s.mgrNames;
       if(s.conNames) CON_NAMES = s.conNames;
       render();
     }).catch(()=>{});
+    // отправляем то, что не успело уйти, пока не было связи
+    const q = pendingMsgs; pendingMsgs = [];
+    q.forEach(m => { try { ws.send(m); } catch(e) {} });
   };
   ws.onclose = () => { 
     document.getElementById('ws-status').textContent = '⚠ Ulanish yoq / Net soedinenia';
-    setTimeout(connect, 2000); 
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 2000); 
   };
+  ws.onerror = () => { try { ws.close(); } catch(e) {} };
   ws.onmessage = (e) => {
+    lastMsgTs = Date.now();
     const data = JSON.parse(e.data);
     if (data.type === 'state') { state = data.state; render(); }
     if (data.type === 'settings') {
@@ -384,8 +397,23 @@ function connect() {
   };
 }
 
+// Проверка живости соединения (планшет мог "уснуть", и связь оборвалась тихо)
+function checkConnection() {
+  if(!ws || ws.readyState === 2 || ws.readyState === 3) { connect(); return; }
+  if(ws.readyState !== 1) return;
+  const before = lastMsgTs;
+  try { ws.send(JSON.stringify({ type: 'PING', payload: {} })); } catch(e) { connect(); return; }
+  setTimeout(() => { if(lastMsgTs === before) connect(); }, 4000);
+}
+setInterval(checkConnection, 30000);
+document.addEventListener('visibilitychange', () => { if(!document.hidden) checkConnection(); });
+window.addEventListener('online', checkConnection);
+window.addEventListener('focus', checkConnection);
+
 function send(type, payload={}) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type, payload }));
+  const m = JSON.stringify({ type, payload });
+  if (ws && ws.readyState === 1) ws.send(m);
+  else { pendingMsgs.push(m); connect(); }
 }
 
 connect();
@@ -417,6 +445,17 @@ connect();
 })();
 
 
+// Выход: добавьте ?logout к адресу сайта
+(function(){
+  try {
+    if(new URLSearchParams(window.location.search).has('logout')) {
+      localStorage.removeItem('gl-user'); localStorage.removeItem('gl-screen');
+      localStorage.removeItem('mgr-desk'); localStorage.removeItem('con-desk');
+      window.location.replace('/');
+    }
+  } catch(e) {}
+})();
+
 // ── Login system ──────────────────────────────────
 const ACCOUNTS = {
   'stoika':   { pass: '', tab: 'kiosk' },
@@ -436,6 +475,7 @@ function doLogin() {
   if(acc.pass !== '' && acc.pass !== null && acc.pass !== pass) { showLoginErr(); return; }
   if(acc.pass === '' && pass !== '') { /* screen accounts - ignore password field */ }
   // Success
+  try { localStorage.setItem('gl-user', user); } catch(e) {}
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('login-err').style.display = 'none';
   // Save screen sessions to localStorage
@@ -462,6 +502,19 @@ function applyTab(tab) {
 function checkPassNeeded() {
   // No passwords needed for anyone
 }
+
+
+// Автовход запомненного пользователя после обновления страницы
+window.addEventListener('load', () => {
+  try {
+    const u = localStorage.getItem('gl-user');
+    const acc = u && ACCOUNTS[u];
+    if(acc) {
+      document.getElementById('login-screen').style.display = 'none';
+      if(acc.tab) applyTab(acc.tab);
+    }
+  } catch(e) {}
+});
 
 function showLoginErr() {
   const err = document.getElementById('login-err');
@@ -495,7 +548,7 @@ function initMgrLock() {
   const sel = document.getElementById('mgr-lock-sel');
   sel.innerHTML = '<option value="">-- Выберите / Tanlang --</option>' +
     MGR_NAMES.map((name,i) => '<option value="'+i+'">'+MGR_DESKS[i]+' — '+name+'</option>').join('');
-  const saved = sessionStorage.getItem('mgr-desk');
+  const saved = localStorage.getItem('mgr-desk');
   if(saved !== null) { applyMgrDesk(parseInt(saved)); }
   else { overlay.style.display = 'flex'; }
 }
@@ -503,7 +556,7 @@ function initMgrLock() {
 function confirmMgrDesk() {
   const val = document.getElementById('mgr-lock-sel').value;
   if(val === '') return;
-  sessionStorage.setItem('mgr-desk', val);
+  localStorage.setItem('mgr-desk', val);
   applyMgrDesk(parseInt(val));
 }
 
@@ -531,7 +584,7 @@ function initConLock() {
   const sel = document.getElementById('con-lock-sel');
   sel.innerHTML = '<option value="">-- Выберите / Tanlang --</option>' +
     CON_NAMES.map((name,i) => '<option value="'+i+'">'+CON_DESKS[i]+' — '+name+'</option>').join('');
-  const saved = sessionStorage.getItem('con-desk');
+  const saved = localStorage.getItem('con-desk');
   if(saved !== null) { applyConDesk(parseInt(saved)); }
   else { overlay.style.display = 'flex'; }
 }
@@ -539,7 +592,7 @@ function initConLock() {
 function confirmConDesk() {
   const val = document.getElementById('con-lock-sel').value;
   if(val === '') return;
-  sessionStorage.setItem('con-desk', val);
+  localStorage.setItem('con-desk', val);
   applyConDesk(parseInt(val));
 }
 
@@ -562,7 +615,7 @@ function applyConDesk(idx) {
 
 
 function changeMgrDesk() {
-  sessionStorage.removeItem('mgr-desk');
+  localStorage.removeItem('mgr-desk');
   document.getElementById('mgr-sel').style.display = '';
   document.getElementById('mgr-desk-label').style.display = 'none';
   document.getElementById('mgr-change-btn').style.display = 'none';
@@ -570,7 +623,7 @@ function changeMgrDesk() {
 }
 
 function changeConDesk() {
-  sessionStorage.removeItem('con-desk');
+  localStorage.removeItem('con-desk');
   document.getElementById('con-sel').style.display = '';
   document.getElementById('con-desk-label').style.display = 'none';
   document.getElementById('con-change-btn').style.display = 'none';
@@ -795,6 +848,7 @@ setInterval(tick,1000);
 render();
 </script>
 <div id="ws-status" style="position:fixed;bottom:8px;right:8px;font-size:11px;color:#f87171;z-index:999"></div>
+<button id="logout-btn" onclick="if(confirm('Выйти из аккаунта?')) window.location.href='/?logout'" style="position:fixed;bottom:8px;left:8px;z-index:900;background:rgba(30,41,59,.85);color:#94a3b8;border:1px solid #334155;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer;opacity:.7">Выйти</button>
 
 
 
